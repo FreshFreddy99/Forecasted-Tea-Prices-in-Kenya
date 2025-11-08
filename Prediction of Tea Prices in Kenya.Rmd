@@ -1,0 +1,222 @@
+---
+title: "Prediction of Tea Prices in Kenya"
+output:
+  html_document: default
+  pdf_document: default
+date: "2025-11-06"
+---
+
+```{r}
+setwd("C:/Users/f687k255/Desktop/Fall 2025 Curriculum/ECO 716/HW4")
+#install.packages("readxl")
+library(readxl)
+#install.packages("forecast")
+library(forecast)
+```
+
+#1
+```{r}
+# Add Dataset we will be working with (Quarterly Price of Kenyan Tea in USD)
+
+tea_price <- read_excel("C:/Users/f687k255/Desktop/Fall 2025 Curriculum/ECO 716/PTEAUSDQ.xlsx")
+tea_price_ts=ts(tea_price$PTEAUSDQ, start = c(1990, 1), frequency = 4)
+
+#Plotting the Timeseries
+plot(tea_price_ts, xaxt = "n", main = "Price of Tea Per Kilogram in USD",
+     xlab = 'Years', ylab = "Price (USD)")
+axis(1, at = seq(1990, 2025, by = 6), labels = seq(1990, 2025, by = 6), cex.axis = 0.8)
+```
+- There is the long term trend that can be seen to be apparent in the data we are dealing with. The average prices is steadily increasing over the years. 
+- There is an element of seasonality.We see retracement which is happening within every particular election period that the country experiences. An example being; in 1982, 2002, 2007, 2013, 2017, 2022. The country has experienced post-election violence. The retracement happens a year before the country is about to hold nationwide elections.  
+- Cyclical movements could also be noticed within the data. The prices are sporadically changing with no persistent reason being seen.  
+
+#2
+```{r}
+#Conducting a Augmented Dickey-Fuller Test to test and see if a Unit root exists. 
+#install.packages("urca")
+library(urca)
+adf_test = ur.df(tea_price_ts, type = "none", selectlags = "AIC")
+summary(adf_test)
+#adf_test1@teststat
+```
+- The first iterated results show that we cannot reject the null hypothesis because the p-value is not smaller than 0.05. This means that there is no stationarity. There is an element of time-dependency. 
+
+```{r}
+#The data is non-stationarity. Let us get to conduct the first difference on the data. 
+tea_price_diff = diff(tea_price_ts)
+tea_price_tsdiff = ts(tea_price_diff, start =c(1990, 2), frequency = 4)
+
+```
+
+```{r}
+#Retest for stationarity. 
+adf_test1 = ur.df(tea_price_tsdiff, type = "none", selectlags = "AIC")
+summary(adf_test1)
+
+```
+- Stationarity has been achieved as evidenced in the p-value of z.lag.1 coefficient and the fact that this coefficient is < 0. 
+```{r}
+plot(tea_price_tsdiff, xaxt = "n", main = "Price of Tea Per Kilogram in USD (1st Diff)",
+     xlab = 'Years', ylab = "Price (USD)")
+axis(1, at = seq(1990, 2025, by = 6), labels = seq(1990, 2025, by = 6), cex.axis = 0.8)
+# One evident change is that the prices are now converging towards the y-axis zero mark. 
+```
+- Not sure if this is necessary so i will go along with the first difference. 
+```{r}
+#Let us do the second differencing
+# tea_price2 = diff(tea_price_ts, differences = 2)
+# tea_price2diff = ts(tea_price2, start = c(1990, 2), frequency = 4)
+# 
+# #ADF test for Second differencing
+# adf_test2 = ur.df(tea_price2diff, type = "none", selectlags = "AIC")
+# summary(adf_test2)
+```
+
+```{r}
+adf_test3=ur.df(tea_price_tsdiff, type = "drift", selectlags = "AIC")
+#summary(adf_test2) 
+```
+
+#c)
+```{r}
+# We form matrices to get AIC/BIC matrices for ARMA(p,q)
+AIC_table = matrix(NA, nrow = 5, ncol = 5, dimnames = list(p = 0:4, q = 0:4))
+BIC_table = matrix(NA, nrow = 5, ncol = 5, dimnames = list(p = 0:4, q = 0:4))
+
+#Loop over ARMA Specifications
+for (p in 0:4){
+  for (q in 0:4){
+    if (p == 0 & q == 0) next
+    
+    lm.fit = Arima(tea_price_tsdiff, order = c(p, 0, q), method = "ML")
+    
+    AIC_table[as.character(p), as.character(q)] = AIC(lm.fit)
+    BIC_table[as.character(p), as.character(q)] = BIC(lm.fit)
+  }
+}
+
+#Then, let us print AIC/BIC Tables:
+print("AIC_table:")
+print(AIC_table)
+
+print("BIC_table:")
+print(BIC_table)
+
+#Best models
+best_AIC = which(AIC_table ==min(AIC_table, na.rm = TRUE), arr.ind = TRUE)
+best_BIC = which(BIC_table ==min(BIC_table, na.rm = TRUE), arr.ind = TRUE)
+
+#Print out the best models
+cat("The Best model by AIC: ARMA(", rownames(AIC_table)[best_AIC[1,1]], ",",
+    colnames(AIC_table)[best_AIC[1,2]], ") with AIC =",
+                                AIC_table[best_AIC], "\n")
+    
+
+cat("Best model by BIC: ARMA(", rownames(BIC_table)[best_BIC[1,1]], ",",
+                                colnames(BIC_table)[best_BIC[1,2]], ") with BIC =",
+                                BIC_table[best_BIC], "\n")
+```
+#d)
+- Let us now conduct an expanding window forecast on the data that we have.
+```{r}
+h = 1 #One step-ahead forecast
+n = length(tea_price_tsdiff)
+start = 10
+fc_expanding = rep(NA, n - start)
+
+#Loop for the expanding window forecast with h = 1
+for (t in (start + h):n) {
+  IS = window(tea_price_tsdiff, end = time(tea_price_tsdiff)[t])
+  fit_arma32=arima(IS, order = c(3, 0, 2), method="ML", optim.control = list(maxit = 1000))
+  
+  fc_expanding[t - start + 1]=forecast(fit_arma32, h=h)$mean[h]
+  
+}
+fc_expanding_ts = ts(fc_expanding, start = time(tea_price_tsdiff)[start + 1], frequency = 4)
+
+#Compute forecast errors and MSFE
+FE_expanding=window(tea_price_tsdiff, start = time(tea_price_tsdiff)[start + 1]) - fc_expanding_ts
+
+MSFE__expanding = mean(FE_expanding^2, na.rm = TRUE)
+MSFE__expanding
+
+#Our expanding MSFE with 40 as our start is: 729.4275
+#Our expanding MSFE with 30 as our start is: 770.0547
+#Our expanding MSFE with 20 as our start is: 764.8691
+##Our expanding MSFE with 10 as our start is: 725.4517
+#Our expanding MSFE with 15 as our start is: 738.4519
+#Our expanding MSFE with 10 as our start is:725.4517
+```
+#Visualizing the predicted oos vis a vis the actual oos data in Expanding window model
+```{r}
+# Actual and predicted series
+actual_expanding <- window(tea_price_tsdiff, start = time(tea_price_tsdiff)[start + 1])
+pred_expanding <- fc_expanding_ts
+
+plot(actual_expanding, type = "l", lwd = 2, col = "black",
+     main = "Actual vs Expanding Window Forecasts",
+     ylab = "Tea Price (Differenced)", xlab = "Time")
+
+lines(pred_expanding, col = "blue", lwd = 2)
+
+legend("topleft", legend = c("Actual", "Forecast"),
+       col = c("black", "blue"), lwd = 2, bty = "n")
+
+```
+#e)
+```{r}
+#Set up for a rolling window forecast
+h=1
+r_win = 40
+n = length(tea_price_tsdiff)
+
+#Storage for the ongoing rolling window iterations
+fc_rolling <- rep(NA, n - r_win)
+
+#Let us set up loop for the rolling window forecast with h=1
+for (t in r_win:(n - 1)){
+  IS=window(tea_price_tsdiff,
+            start = time(tea_price_tsdiff) [t - r_win + 1],
+            end = time(tea_price_tsdiff)[t])
+            
+  fit_arma32=arima(IS, order = c(3, 0, 2), method="ML", optim.control = list(maxit = 1000))
+  fc_rolling[t - r_win +1] = forecast(fit_arma32, h=h)$mean[1]
+  
+  
+}
+#Let us align forecasts with Out of Sample time indices
+fc_rolling_ts = ts(fc_rolling, start = time(tea_price_tsdiff)[r_win + 1], frequency = 4)
+
+#Let us compute the forecast errors and MSFE
+FE_rolling = window(tea_price_tsdiff, start = time(tea_price_tsdiff)[r_win + 1]) - fc_rolling_ts
+
+MSFE_rolling = mean(FE_rolling^2, na.rm = TRUE)
+MSFE_rolling
+
+
+#Our rolling MSFE with a start at 40: 683.9139
+#Our rolling MSFE with a start at 50: 737.4233
+#Our rolling MSFE with a start at 45: 741.5253
+#Our rolling MSFE with a start at 39: 705.6901
+#Our rolling MSFE with a start at 60: 751.651
+#Our rolling MSFE with a start at 28: 748.6498
+```
+#Visualizing the predicted oos vis-a-vis the actual oos data
+```{r}
+# Actual and predicted out-of-sample values
+actual_out <- window(tea_price_tsdiff, start = time(tea_price_tsdiff)[r_win + 1])
+pred_out   <- fc_rolling_ts
+
+# Plot
+plot(actual_out, type = "l", lwd = 2, col = "black",
+     main = "Actual vs Rolling Window Forecasts",
+     ylab = "Tea Price (Differenced)", xlab = "Time")
+
+lines(pred_out, col = "red", lwd = 2)
+
+legend("topleft", legend = c("Actual", "Forecast"),
+       col = c("black", "red"), lwd = 2, bty = "n")
+
+```
+
+- The forecasting ability of the rolling window model has the lower MSFE. The predicted data also appears to be closest to the actual out of sample data too which is a great sign. 
